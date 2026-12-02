@@ -6,8 +6,11 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use biscuit_auth::{Biscuit, PublicKey, macros::authorizer};
-use std::sync::Arc;
+use biscuit_auth::{
+    Authorizer, AuthorizerLimits, Biscuit, PublicKey, error::Token as TokenError,
+    macros::authorizer,
+};
+use std::{sync::Arc, time::Duration};
 
 use crate::{
     error::{AppError, AuthError},
@@ -27,12 +30,45 @@ fn is_watch_only_allowed(path: &str) -> bool {
     WATCH_ONLY_ALLOWED_ROUTES.contains(&path)
 }
 
-fn is_token_expired(token: &Biscuit) -> bool {
+// biscuit-auth defaults to a 1 ms time budget for evaluating a token, which a loaded host can
+// exceed while checking a perfectly valid token, rejecting it as unauthorized. The facts and
+// iterations limits are kept at their defaults, as they bound the work regardless of time
+const AUTH_MAX_TIME: Duration = Duration::from_secs(5);
+
+fn auth_limits() -> AuthorizerLimits {
+    AuthorizerLimits {
+        max_time: AUTH_MAX_TIME,
+        ..Default::default()
+    }
+}
+
+fn log_token_error(stage: &str, err: &TokenError) {
+    if matches!(err, TokenError::RunLimit(_)) {
+        tracing::error!("token {stage} hit a run limit: {err}");
+    } else {
+        tracing::debug!("token {stage} failed: {err}");
+    }
+}
+
+// verifies the token checks (e.g. expiration) and returns an authorizer to query its facts
+fn authorize_token(token: &Biscuit) -> Result<Authorizer, AuthError> {
     authorizer!(r#"allow if true;"#)
         .time()
+        .set_limits(auth_limits())
         .build(token)
-        .and_then(|mut authorizer| authorizer.authorize())
-        .is_err()
+        .and_then(|mut authorizer| authorizer.authorize().map(|_| authorizer))
+        .map_err(|e| {
+            log_token_error("authorization", &e);
+            AuthError::Unauthorized
+        })
+}
+
+fn query_token_string(authorizer: &mut Authorizer, rule: &str) -> Option<String> {
+    authorizer
+        .query(rule)
+        .inspect_err(|e| log_token_error("query", e))
+        .ok()
+        .and_then(|v: Vec<(String,)>| v.into_iter().next().map(|r| r.0))
 }
 
 #[derive(Debug, Clone)]
@@ -108,22 +144,13 @@ pub(crate) async fn conditional_auth_middleware(
     let token = Biscuit::from_base64(auth_token, app_state.root_public_key)
         .map_err(|_| AuthError::Unauthorized)?;
 
-    // check if the token is expired
-    if is_token_expired(&token) {
-        return Err(AuthError::Unauthorized);
-    }
+    // check the token is not expired
+    let mut authorizer = authorize_token(&token)?;
 
     // determine the authenticated user based on the role and the xPub
-    let mut authorizer = token.authorizer().map_err(|_| AuthError::Unauthorized)?;
-    let role = authorizer
-        .query("data($r) <- role($r)")
-        .ok()
-        .and_then(|v: Vec<(String,)>| v.first().map(|r| r.0.clone()))
+    let role = query_token_string(&mut authorizer, "data($r) <- role($r)")
         .ok_or(AuthError::Unauthorized)?;
-    let xpub = authorizer
-        .query("data($x) <- xpub($x)")
-        .ok()
-        .and_then(|v: Vec<(String,)>| v.first().map(|x| x.0.clone()));
+    let xpub = query_token_string(&mut authorizer, "data($x) <- xpub($x)");
     let user = match (role.as_str(), xpub) {
         ("cosigner", Some(xpub)) => {
             let idx = app_state
@@ -170,6 +197,45 @@ pub(crate) async fn conditional_auth_middleware(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use biscuit_auth::{
+        KeyPair,
+        builder::{fact, int},
+        macros::biscuit,
+    };
+    use tracing_test::traced_test;
+
+    #[test]
+    #[traced_test]
+    fn test_authorize_token() {
+        let root = KeyPair::new();
+
+        // success: the default limits leave room for the token facts to be queried
+        let token = biscuit!(r#"role("watch-only");"#).build(&root).unwrap();
+        let mut authorizer = authorize_token(&token).unwrap();
+        assert_eq!(auth_limits().max_time, AUTH_MAX_TIME);
+        let role = query_token_string(&mut authorizer, "data($r) <- role($r)");
+        assert_eq!(role.as_deref(), Some("watch-only"));
+        assert!(query_token_string(&mut authorizer, "data($x) <- xpub($x)").is_none());
+
+        // fail: an invalid query is logged as an ordinary failure
+        assert!(query_token_string(&mut authorizer, "invalid").is_none());
+        assert!(logs_contain("token query failed"));
+
+        // fail: a token deriving more facts than the limit is rejected and logged as a run limit
+        let mut builder = Biscuit::builder()
+            .rule("pair($x, $y) <- n($x), n($y)")
+            .unwrap();
+        let side = (auth_limits().max_facts as f64).sqrt() as i64 + 1;
+        for i in 0..side {
+            builder = builder.fact(fact("n", &[int(i)])).unwrap();
+        }
+        let token = builder.build(&root).unwrap();
+        assert!(matches!(
+            authorize_token(&token),
+            Err(AuthError::Unauthorized)
+        ));
+        assert!(logs_contain("token authorization hit a run limit"));
+    }
 
     #[test]
     fn test_check_auth_args() {
