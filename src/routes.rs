@@ -19,7 +19,9 @@ use crate::{
     database::entities::{cosigner_op_status, next_address_index, op_file, operation},
     error::APIError,
     startup::{AppState, MAX_RGB_LIB_VERSION, MIN_RGB_LIB_VERSION},
-    utils::{compute_file_id, get_threshold_for_operation, no_cancel, now, persist_temp_file},
+    utils::{
+        compute_file_id, get_threshold_for_operation, is_file_id, no_cancel, now, persist_temp_file,
+    },
 };
 
 pub(crate) const AUTO_APPROVED_OPS: [OperationType; 3] = [
@@ -380,7 +382,11 @@ pub(crate) async fn get_file(
     State(state): State<Arc<AppState>>,
     WithRejection(Json(req), _): WithRejection<Json<GetFileRequest>, APIError>,
 ) -> Result<Response, APIError> {
-    // check if request is valid
+    // check if request is valid: the ID names a file in the directory of the files, so it has to
+    // be one the hub computed, as any other could point outside it (e.g. `../`)
+    if !is_file_id(&req.file_id) {
+        return Err(APIError::InvalidRequest(s!("invalid file ID")));
+    }
     let file_path = state.files_dir.join(&req.file_id);
     if !file_path.exists() {
         return Err(APIError::FileNotFound);

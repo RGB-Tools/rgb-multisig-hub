@@ -69,9 +69,41 @@ async fn fail() {
     // JSON body checks
     json_body_checks(&ctx, api_info.clone()).await;
 
+    // invalid file ID, which could point outside the directory of the files, with a cosigner and
+    // with a watch-only user
+    for invalid in [
+        "",
+        "../rgb_multisig_hub_db",
+        "/etc/passwd",
+        "a/b",
+        &"A".repeat(64),
+        &"0".repeat(63),
+        &"0".repeat(65),
+    ] {
+        for token in [ctx.get_cosigner_token(0), ctx.watch_only_token.clone()] {
+            let req = GetFileRequest {
+                file_id: invalid.to_string(),
+            };
+            let res = reqwest::Client::new()
+                .post(format!("http://{}/{}", ctx.node_address, PATH))
+                .bearer_auth(token)
+                .json(&req)
+                .send()
+                .await
+                .unwrap();
+            check_response_is_nok(
+                res,
+                reqwest::StatusCode::BAD_REQUEST,
+                "Invalid request: invalid file ID",
+                "InvalidRequest",
+            )
+            .await;
+        }
+    }
+
     // non-existent file
     let req = GetFileRequest {
-        file_id: "non_existent_file_id".to_string(),
+        file_id: "0".repeat(64),
     };
     let res = reqwest::Client::new()
         .post(format!("http://{}/{}", ctx.node_address, PATH))

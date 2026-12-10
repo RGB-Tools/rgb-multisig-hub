@@ -56,6 +56,13 @@ pub(crate) fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
 }
 
+/// Whether the given string has the form of the file IDs computed by [`compute_file_id`]: a
+/// hex-encoded (lowercase) SHA-256 digest, so also a file name that can't point outside the
+/// directory of the files.
+pub(crate) fn is_file_id(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub(crate) async fn compute_file_id(path: &Path) -> Result<String, APIError> {
     let mut file = File::open(path).await?;
     let mut hasher = Sha256::new();
@@ -110,6 +117,29 @@ mod tests {
     use crate::routes::AUTO_APPROVED_OPS;
 
     use super::*;
+
+    #[tokio::test]
+    async fn test_is_file_id() {
+        // the ID of a file is valid
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"content").unwrap();
+        let file_id = compute_file_id(file.path()).await.unwrap();
+        assert!(is_file_id(&file_id));
+        // anything else is not, as it could point outside the directory of the files
+        for invalid in [
+            "",
+            "../rgb_multisig_hub_db",
+            "/etc/passwd",
+            "a/b",
+            &"0".repeat(63),
+            &"0".repeat(65),
+            &"A".repeat(64),
+            &format!("{}/..", "0".repeat(61)),
+            &format!("/{}", "0".repeat(63)),
+        ] {
+            assert!(!is_file_id(invalid), "{invalid}");
+        }
+    }
 
     #[test]
     fn test_get_threshold_for_operation() {
