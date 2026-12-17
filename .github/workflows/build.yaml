@@ -27,10 +27,10 @@ jobs:
             os: macos-latest
     steps:
       - uses: ilammy/setup-nasm@v1
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: ${{matrix.toolchain}}
-          rustflags: ""
+          build-warnings: warn
       - name: Build
         run: cargo build --locked --release
