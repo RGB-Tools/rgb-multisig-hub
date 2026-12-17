@@ -2436,7 +2436,6 @@ dependencies = [
  "reqwest",
  "rgb-multisig-hub-migration",
  "sea-orm",
- "sea-query",
  "serde",
  "serde_json",
  "serial_test",
