@@ -48,7 +48,7 @@ impl AppDatabase {
     pub(crate) async fn set_cosigners(
         &self,
         cosigners: Vec<cosigner::ActiveModel>,
-    ) -> Result<i32, AppError> {
+    ) -> Result<Option<i32>, AppError> {
         Ok(cosigner::Entity::insert_many(cosigners)
             .exec(self.get_connection())
             .await?

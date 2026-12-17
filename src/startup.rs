@@ -253,7 +253,7 @@ pub(crate) async fn start_daemon(app_params: &AppParams) -> Result<Arc<AppState>
             })
             .collect();
         let idx = database.set_cosigners(cosigners).await?;
-        if idx as usize != app_params.cosigner_xpubs.len() {
+        if idx.map(|i| i as usize) != Some(app_params.cosigner_xpubs.len()) {
             return Err(AppError::InconsistentState(s!(
                 "there should not be cosigners entries"
             )));
