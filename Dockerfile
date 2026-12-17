@@ -2,7 +2,7 @@ FROM rust:1.93-slim-trixie AS builder
 
 COPY . .
 
-RUN cargo build --release
+RUN cargo build --locked --release
 
 
 FROM debian:trixie-slim
