@@ -5,7 +5,7 @@ use std::{
 };
 
 use amplify::s;
-use biscuit_auth::{KeyPair, builder::date, macros::*};
+use biscuit_auth::{PrivateKey, builder::date, macros::*};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures_util::stream;
@@ -51,7 +51,7 @@ struct TestContext {
     node_address: SocketAddr,
     watch_only_token: String,
     cosigners: Vec<(String, String)>,
-    root_keypair: KeyPair,
+    root_key: PrivateKey,
     rgb_lib_version: String,
 }
 
@@ -69,7 +69,11 @@ impl TestContext {
     }
 }
 
-fn create_token(root: &KeyPair, role: UserRole, expiration_date: Option<DateTime<Utc>>) -> String {
+fn create_token(
+    root: &PrivateKey,
+    role: UserRole,
+    expiration_date: Option<DateTime<Utc>>,
+) -> String {
     let mut authority = biscuit!("");
     match role {
         UserRole::Cosigner(xpub) => {
@@ -166,20 +170,20 @@ async fn start_daemon(
 }
 
 async fn setup_daemon(app_dir: &str) -> TestContext {
-    let root_keypair = KeyPair::new();
+    let root_key = PrivateKey::new();
     let mut cosigners = Vec::new();
     for i in 0..4 {
         let xpub = format!("xpub{i}");
         cosigners.push((
             xpub.clone(),
-            create_token(&root_keypair, UserRole::Cosigner(xpub), None),
+            create_token(&root_key, UserRole::Cosigner(xpub), None),
         ));
     }
-    let watch_only_token = create_token(&root_keypair, UserRole::WatchOnly, None);
+    let watch_only_token = create_token(&root_key, UserRole::WatchOnly, None);
     let rgb_lib_version = "0.3".to_string();
     let node_address = start_daemon(
         app_dir,
-        root_keypair.public(),
+        root_key.public(),
         cosigners.clone(),
         3,
         3,
@@ -190,7 +194,7 @@ async fn setup_daemon(app_dir: &str) -> TestContext {
         node_address,
         watch_only_token,
         cosigners,
-        root_keypair,
+        root_key,
         rgb_lib_version,
     }
 }
@@ -551,7 +555,7 @@ async fn token_checks(ctx: &TestContext, token_checks: TokenChecks) {
 
     // expired token
     let expired_token = create_token(
-        &ctx.root_keypair,
+        &ctx.root_key,
         UserRole::Cosigner(ctx.cosigners[0].0.clone()),
         Some(Utc::now() - Duration::from_secs(1)),
     );
@@ -608,11 +612,7 @@ async fn token_checks(ctx: &TestContext, token_checks: TokenChecks) {
     // - role cosigner but no xpub
     let mut authority = biscuit!("");
     authority = biscuit_merge!(authority, r#"role("cosigner");"#);
-    let unsupported_token = authority
-        .build(&ctx.root_keypair)
-        .unwrap()
-        .to_base64()
-        .unwrap();
+    let unsupported_token = authority.build(&ctx.root_key).unwrap().to_base64().unwrap();
     unsupported_tokens.push(unsupported_token);
     // - role watch-only but has xpub
     let mut authority = biscuit!("");
@@ -622,20 +622,12 @@ async fn token_checks(ctx: &TestContext, token_checks: TokenChecks) {
         r#"xpub({xpub});"#,
         xpub = ctx.cosigners[0].0.clone()
     );
-    let unsupported_token = authority
-        .build(&ctx.root_keypair)
-        .unwrap()
-        .to_base64()
-        .unwrap();
+    let unsupported_token = authority.build(&ctx.root_key).unwrap().to_base64().unwrap();
     unsupported_tokens.push(unsupported_token);
     // - unknown role
     let mut authority = biscuit!("");
     authority = biscuit_merge!(authority, r#"role("unknown");"#);
-    let unsupported_token = authority
-        .build(&ctx.root_keypair)
-        .unwrap()
-        .to_base64()
-        .unwrap();
+    let unsupported_token = authority.build(&ctx.root_key).unwrap().to_base64().unwrap();
     unsupported_tokens.push(unsupported_token);
     // - checks
     for unsupported_token in unsupported_tokens {

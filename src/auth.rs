@@ -198,7 +198,7 @@ pub(crate) async fn conditional_auth_middleware(
 mod tests {
     use super::*;
     use biscuit_auth::{
-        KeyPair,
+        PrivateKey,
         builder::{fact, int},
         macros::biscuit,
     };
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     #[traced_test]
     fn test_authorize_token() {
-        let root = KeyPair::new();
+        let root = PrivateKey::new();
 
         // success: the default limits leave room for the token facts to be queried
         let token = biscuit!(r#"role("watch-only");"#).build(&root).unwrap();

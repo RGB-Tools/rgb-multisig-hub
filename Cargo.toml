@@ -18,7 +18,7 @@ axum = { version = "0.7.7", features = [
 ] }
 axum-extra = "0.9.4"
 # axum-macros = "0.4.2"  # uncomment to use debug_handler
-biscuit-auth = "6.0.0"
+biscuit-auth = "7.0.0"
 clap = { version = "4.5.20", features = [
     "derive",
 ] }
